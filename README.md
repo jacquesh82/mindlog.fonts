@@ -12,10 +12,13 @@ slashed zero, a seriffed `I` and a tailed `l`. It is the default typeface of
 original outlines are re-fitted to a strict cell. Narrow glyphs are centered
 intact; wider ones are squeezed and their vertical stems re-thickened, keeping
 the weight. Kerning, ligatures and contexts that break the grid are removed;
-box-drawing (U+2500–257F), block elements (U+2580–259F) and Powerline
-separators (U+E0B0–E0B7) are generated to the exact cell metrics, and the
-Nerd Font ranges are left free for icon fallbacks. It is the monospace face
-hyprdesk themes into kitty.
+box-drawing (U+2500–257F), block elements (U+2580–259F), braille patterns
+(U+2800–28FF), sextants (U+1FB00–1FB3B) and Powerline separators
+(U+E0B0–E0B7) are generated to the exact cell metrics, and the Nerd Font
+ranges are left free for icon fallbacks. Each weight has an oblique italic
+(10°, nothing redrawn); the generated semigraphics stay upright so they keep
+joining across cells. It is the monospace face
+hyprdesk themes into kitty, and the default face of HyprTerm.
 
 ![Mindlog Terminal specimen](terminal.png)
 
@@ -24,7 +27,7 @@ hyprdesk themes into kitty.
 | Family | Weights | Formats |
 |---|---|---|
 | Mindlog | Light, Regular, Medium, SemiBold, Bold | TTF · OTF · WOFF2 |
-| Mindlog Terminal | Light, Regular, Medium, SemiBold, Bold | TTF · WOFF2 |
+| Mindlog Terminal | Light, Regular, Medium, SemiBold, Bold, each with its Italic | TTF · WOFF2 |
 
 ## Install
 
@@ -44,7 +47,8 @@ python3 -I scripts/build_terminal.py ttf/ terminal/ [--width 1229]
 ```
 
 The rules of the re-fit (centering, squeezing, stem re-thickening, generated
-frames and separators) are documented in the script header.
+frames, braille, sextants and separators, oblique italics) are documented in
+the script header.
 
 ## Credits and license
 

@@ -12,8 +12,12 @@ l à queue…) est celle des contours d'origine, simplement recalés :
     (graisse conservée) ;
   * crénage, ligatures et contextes qui cassent la grille supprimés ;
     variantes (ss01…ss08, cv01…cv14, case, frac…) conservées ;
-  * cadres U+2500–257F, blocs U+2580–259F et séparateurs Powerline
-    U+E0B0–E0B7 générés au millimètre de la cellule ;
+  * cadres U+2500–257F, blocs U+2580–259F, braille U+2800–28FF, sextants
+    U+1FB00–1FB3B et séparateurs Powerline U+E0B0–E0B7 générés au
+    millimètre de la cellule ;
+  * italique : chaque graisse inclinée de 10° autour du milieu de la
+    cellule (oblique, rien n'est redessiné), semi-graphiques laissés droits
+    pour qu'ils se raccordent d'une cellule à l'autre ;
   * correspondances PUA héritées d'Inter retirées : elles occupaient les
     plages Nerd Font / Powerline et masquaient les icônes de secours.
 """
@@ -25,6 +29,7 @@ import sys
 import unicodedata
 
 from fontTools.pens.recordingPen import DecomposingRecordingPen
+from fontTools.pens.transformPen import TransformPen
 from fontTools.pens.ttGlyphPen import TTGlyphPen
 from fontTools.subset import Options, Subsetter
 from fontTools.ttLib import TTFont, newTable
@@ -34,6 +39,7 @@ WEIGHTS = ["Light", "Regular", "Medium", "SemiBold", "Bold"]
 DROP_FEATURES = {"kern", "cpsp", "calt", "dlig", "liga", "clig", "ordn"}
 COMPENSATION = 0.85   # part de la graisse perdue au resserrement qu'on restitue
 MARGIN = 0.03         # approche minimale d'un glyphe resserré, en part de cellule
+ITALIC_ANGLE = 10.0   # inclinaison de l'italique, en degrés
 
 
 # --------------------------------------------------------------------------- outils
@@ -317,7 +323,50 @@ def powerline(cell, cp):
     return [stroke(path, c.light)]
 
 
+def disc(x, y, r, n=16):
+    """Polygone d'un disque (assez de côtés pour paraître rond en cellule)."""
+    return [(x + r * math.cos(2 * math.pi * i / n), y + r * math.sin(2 * math.pi * i / n)) for i in range(n)]
+
+
+def braille(cell, cp):
+    """Points du braille à 8 points : 2 colonnes, 4 rangées.
+
+    Bits 0–2 : points 1–3 (colonne gauche, du haut) ; bits 3–5 : points 4–6
+    (colonne droite) ; bit 6 : point 7 (gauche, en bas) ; bit 7 : point 8.
+    """
+    c = cell
+    bits = cp - 0x2800
+    pos = [(0, 0), (0, 1), (0, 2), (1, 0), (1, 1), (1, 2), (0, 3), (1, 3)]
+    W, H = c.W, c.yt - c.yb
+    r = min(W / 2, H / 4) * 0.30
+    return [disc((col + 0.5) * W / 2, c.yt - (row + 0.5) * H / 4, r)
+            for k, (col, row) in enumerate(pos) if bits >> k & 1]
+
+
+def sextant_bits(cp):
+    """Cellules allumées d'un sextant (bit k : cellule k + 1 ; 1 et 2 en haut).
+
+    U+1FB00–1FB3B énumèrent les combinaisons de 1 à 62, sauf celles déjà
+    codées ailleurs : moitié gauche (21, ▌) et moitié droite (42, ▐).
+    """
+    values = [v for v in range(1, 63) if v not in (21, 42)]
+    return values[cp - 0x1FB00]
+
+
+def sextant(cell, cp):
+    c = cell
+    W, H = c.W, c.yt - c.yb
+    bits = sextant_bits(cp)
+    return [rect(col * W / 2, c.yt - (row + 1) * H / 3, (col + 1) * W / 2, c.yt - row * H / 3)
+            for k in range(6) if bits >> k & 1
+            for col, row in [(k % 2, k // 2)]]
+
+
 def semigraphic(cell, cp):
+    if 0x2800 <= cp <= 0x28FF:
+        return braille(cell, cp)
+    if 0x1FB00 <= cp <= 0x1FB3B:
+        return sextant(cell, cp)
     if 0x2504 <= cp <= 0x250B or 0x254C <= cp <= 0x254F:
         return dashed(cell, cp)
     if 0x256D <= cp <= 0x2570:
@@ -331,7 +380,8 @@ def semigraphic(cell, cp):
     return arm_shapes(cell, parse_box_name(cp))
 
 
-SEMIGRAPHICS = list(range(0x2500, 0x25A0)) + list(range(0xE0B0, 0xE0B8))
+SEMIGRAPHICS = (list(range(0x2500, 0x25A0)) + list(range(0x2800, 0x2900))
+                + list(range(0x1FB00, 0x1FB3C)) + list(range(0xE0B0, 0xE0B8)))
 
 
 def build_semigraphic_glyph(cell, cp):
@@ -349,7 +399,8 @@ def build_semigraphic_glyph(cell, cp):
             pen.lineTo(tuple(map(round, p)))
         pen.closePath()
     g = pen.glyph()
-    g.flags[0] |= 0x40
+    if shapes:
+        g.flags[0] |= 0x40
     return g
 
 
@@ -434,29 +485,7 @@ def fix_anchors(font, transforms):
         s, dx = transforms.get(glyph, (1.0, 0))
         anchor.XCoordinate = round(anchor.XCoordinate * s + dx)
 
-    for lookup in font["GPOS"].table.LookupList.Lookup:
-        for st in lookup.SubTable:
-            st = getattr(st, "ExtSubTable", st)
-            t = type(st).__name__
-            if t == "MarkBasePos":
-                for g, rec in zip(st.MarkCoverage.glyphs, st.MarkArray.MarkRecord):
-                    move(rec.MarkAnchor, g)
-                for g, rec in zip(st.BaseCoverage.glyphs, st.BaseArray.BaseRecord):
-                    for a in rec.BaseAnchor:
-                        move(a, g)
-            elif t == "MarkLigPos":
-                for g, rec in zip(st.MarkCoverage.glyphs, st.MarkArray.MarkRecord):
-                    move(rec.MarkAnchor, g)
-                for g, lig in zip(st.LigatureCoverage.glyphs, st.LigatureArray.LigatureAttach):
-                    for comp in lig.ComponentRecord:
-                        for a in comp.LigatureAnchor:
-                            move(a, g)
-            elif t == "MarkMarkPos":
-                for g, rec in zip(st.Mark1Coverage.glyphs, st.Mark1Array.MarkRecord):
-                    move(rec.MarkAnchor, g)
-                for g, rec in zip(st.Mark2Coverage.glyphs, st.Mark2Array.Mark2Record):
-                    for a in rec.Mark2Anchor:
-                        move(a, g)
+    walk_anchors(font, move)
 
 
 def add_semigraphics(font, width, stem):
@@ -513,6 +542,95 @@ def set_mono_flags(font, width):
     font["gasp"] = gasp
 
 
+def walk_anchors(font, fn):
+    """Applique `fn(anchor, glyph)` à toutes les ancres d'accents (GPOS)."""
+    for lookup in font["GPOS"].table.LookupList.Lookup:
+        for st in lookup.SubTable:
+            st = getattr(st, "ExtSubTable", st)
+            t = type(st).__name__
+            if t == "MarkBasePos":
+                for g, rec in zip(st.MarkCoverage.glyphs, st.MarkArray.MarkRecord):
+                    fn(rec.MarkAnchor, g)
+                for g, rec in zip(st.BaseCoverage.glyphs, st.BaseArray.BaseRecord):
+                    for a in rec.BaseAnchor:
+                        fn(a, g)
+            elif t == "MarkLigPos":
+                for g, rec in zip(st.MarkCoverage.glyphs, st.MarkArray.MarkRecord):
+                    fn(rec.MarkAnchor, g)
+                for g, lig in zip(st.LigatureCoverage.glyphs, st.LigatureArray.LigatureAttach):
+                    for comp in lig.ComponentRecord:
+                        for a in comp.LigatureAnchor:
+                            fn(a, g)
+            elif t == "MarkMarkPos":
+                for g, rec in zip(st.Mark1Coverage.glyphs, st.Mark1Array.MarkRecord):
+                    fn(rec.MarkAnchor, g)
+                for g, rec in zip(st.Mark2Coverage.glyphs, st.Mark2Array.Mark2Record):
+                    for a in rec.Mark2Anchor:
+                        fn(a, g)
+
+
+def italicize(font, weight):
+    """Oblique de la graisse : contours et ancres inclinés autour du milieu
+    de la cellule, semi-graphiques (`*.term`) laissés droits, noms et
+    drapeaux d'italique."""
+    t = math.tan(math.radians(ITALIC_ANGLE))
+    hhea = font["hhea"]
+    cy = (hhea.ascent + hhea.descent) / 2
+    gs = font.getGlyphSet()
+    glyf, hmtx = font["glyf"], font["hmtx"]
+    new = {}
+    for name in font.getGlyphOrder():
+        if name.endswith(".term"):
+            continue
+        rec = DecomposingRecordingPen(gs)
+        gs[name].draw(rec)
+        pen = TTGlyphPen(None)
+        rec.replay(TransformPen(pen, (1, 0, t, 1, -t * cy, 0)))
+        g = pen.glyph()
+        g.recalcBounds(None)
+        new[name] = g
+    for name, g in new.items():
+        glyf[name] = g
+        adv, _ = hmtx[name]
+        hmtx[name] = (adv, g.xMin if g.numberOfContours else 0)
+
+    def skew(anchor, _glyph):
+        if anchor is not None:
+            anchor.XCoordinate = round(anchor.XCoordinate + (anchor.YCoordinate - cy) * t)
+
+    walk_anchors(font, skew)
+    font["post"].italicAngle = -ITALIC_ANGLE
+    hhea.caretSlopeRise = 1000
+    hhea.caretSlopeRun = round(1000 * t)
+    os2 = font["OS/2"]
+    os2.fsSelection = (os2.fsSelection & ~0x40) | 0x01
+    font["head"].macStyle |= 0x02
+    ribbi = weight in ("Regular", "Bold")
+    style = "Italic" if weight == "Regular" else f"{weight} Italic"
+    ps = "Italic" if weight == "Regular" else f"{weight}Italic"
+    for rec in font["name"].names:
+        s = rec.toUnicode()
+        if rec.nameID == 2:
+            s = "Bold Italic" if weight == "Bold" else "Italic"
+        elif rec.nameID == 4:
+            s = f"Mindlog Terminal {style}"
+        elif rec.nameID in (3, 6):
+            s = s.replace(f"MindlogTerminal-{weight}", f"MindlogTerminal-{ps}")
+        elif rec.nameID == 17:
+            s = style
+        rec.string = s
+    if not ribbi and not font["name"].getName(17, 3, 1, 0x409):
+        font["name"].setName(style, 17, 3, 1, 0x409)
+
+
+def save(font, out_dir, base):
+    ttf = os.path.join(out_dir, "ttf", base)
+    font.save(ttf)
+    woff2_dir = os.path.join(out_dir, "woff2")
+    subprocess.run(["woff2_compress", ttf], check=True, capture_output=True)
+    os.replace(ttf[:-4] + ".woff2", os.path.join(woff2_dir, base[:-4] + ".woff2"))
+
+
 def build(src, out_dir, width):
     font = TTFont(src)
     stem = stem_width(font)
@@ -523,13 +641,15 @@ def build(src, out_dir, width):
     rename(font, width, f"terminal mono {width}/{font['head'].unitsPerEm}")
     set_mono_flags(font, width)
     base = os.path.basename(src).replace("Mindlog-", "MindlogTerminal-")
-    ttf = os.path.join(out_dir, "ttf", base)
-    font.save(ttf)
-    woff2_dir = os.path.join(out_dir, "woff2")
-    subprocess.run(["woff2_compress", ttf], check=True, capture_output=True)
-    os.replace(ttf[:-4] + ".woff2", os.path.join(woff2_dir, base[:-4] + ".woff2"))
+    save(font, out_dir, base)
     squeezed = sum(1 for s, _ in transforms.values() if s < 1)
     print(f"{base}: fût {stem}, {squeezed} glyphes resserrés, {n_semi} semi-graphiques")
+    weight = base[len("MindlogTerminal-"):-4]
+    italic = TTFont(os.path.join(out_dir, "ttf", base))
+    italicize(italic, weight)
+    ibase = "MindlogTerminal-Italic.ttf" if weight == "Regular" else f"MindlogTerminal-{weight}Italic.ttf"
+    save(italic, out_dir, ibase)
+    print(f"{ibase}: oblique {ITALIC_ANGLE:g}°")
 
 
 def main():
