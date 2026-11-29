@@ -50,6 +50,13 @@ The rules of the re-fit (centering, squeezing, stem re-thickening, generated
 frames, braille, sextants and separators, oblique italics) are documented in
 the script header.
 
+The terminal specimen above is drawn from the built fonts, one character per
+cell, so frames, braille and sextants join as they do in a terminal:
+
+```bash
+python3 -I scripts/specimen_terminal.py . terminal.png
+```
+
 ## Credits and license
 
 Mindlog's feature set — stylistic sets ss01–ss08, character variants
